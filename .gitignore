@@ -1,0 +1,32 @@
+# Byte-compiled / virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# SQLite ledger & journal files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+ledger.db
+
+# Generated CSV exports (keep dirty_general_ledger.csv and raw_bank_statement.csv)
+data script/clean_general_ledger.csv
+data script/clean_bank_statement.csv
+clean_*.csv
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+
+# Editor / OS metadata
+.vscode/
+.DS_Store
+Thumbs.db
