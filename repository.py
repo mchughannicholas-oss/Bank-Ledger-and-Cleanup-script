@@ -1,9 +1,14 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
-from collections.abc import Mapping, Sequence
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "ledger.db"
+
+_INITIALIZED_DBS: set[Path] = set()
+_INITIALIZING_DBS: set[Path] = set()
 
 
 def _resolve_db_path(db_path: Path | str | None = None) -> Path:
@@ -15,6 +20,21 @@ def _resolve_db_path(db_path: Path | str | None = None) -> Path:
 @contextmanager
 def get_connection(db_path: Path | str | None = None):
     resolved_path = _resolve_db_path(db_path)
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if (
+        resolved_path not in _INITIALIZED_DBS
+        and resolved_path not in _INITIALIZING_DBS
+    ):
+        from init_db import ensure_database
+
+        _INITIALIZING_DBS.add(resolved_path)
+        try:
+            ensure_database(resolved_path)
+            _INITIALIZED_DBS.add(resolved_path)
+        finally:
+            _INITIALIZING_DBS.discard(resolved_path)
+
     conn = sqlite3.connect(resolved_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
@@ -27,6 +47,7 @@ def get_connection(db_path: Path | str | None = None):
         raise
     finally:
         conn.close()
+
 
 def get_account_id_by_code(
     code: str | int,
@@ -70,8 +91,11 @@ def ensure_account(
             (normalized_code,),
         ).fetchone()
         if row is None:
-            raise RuntimeError(f"Failed to resolve account id for code {normalized_code!r}.")
+            raise RuntimeError(
+                f"Failed to resolve account id for code {normalized_code!r}."
+            )
         return int(row["id"])
+
 
 def insert_gl_entries(
     entries: Sequence[Mapping[str, object]],
@@ -93,7 +117,9 @@ def insert_gl_entries(
         debit = float(entry.get("debit_amount", 0.0))
         credit = float(entry.get("credit_amount", 0.0))
         if debit < 0.0 or credit < 0.0:
-            raise ValueError("GL debit_amount and credit_amount must be non-negative.")
+            raise ValueError(
+                "GL debit_amount and credit_amount must be non-negative."
+            )
 
         net = (
             float(entry["net_amount"])
@@ -161,12 +187,18 @@ def insert_bank_transactions(
         raw_account_id = txn.get("account_id")
         account_id = int(raw_account_id) if raw_account_id is not None else None
 
+        amount_value = (
+            txn["amount"]
+            if txn.get("amount") is not None
+            else txn.get("net_amount", 0.0)
+        )
+
         payload.append(
             {
                 "account_id": account_id,
                 "txn_date": str(txn["txn_date"]).strip(),
                 "description": str(txn["description"]).strip(),
-                "amount": float(txn["amount"] if txn.get("amount") is not None else txn.get("net_amount", 0.0)),
+                "amount": float(amount_value),
                 "txn_hash": txn_hash,
             }
         )
@@ -194,6 +226,7 @@ def insert_bank_transactions(
         inserted = conn.total_changes - before
 
     return {"inserted": inserted, "skipped": len(payload) - inserted}
+
 
 def fetch_gl_entries(
     account_code: str | None = None,
